@@ -28,6 +28,7 @@ import fr.maxlego08.zauctionhouse.api.utils.IntArrayList;
 import fr.maxlego08.zauctionhouse.api.utils.IntList;
 import fr.maxlego08.zauctionhouse.buttons.list.ListedItemsButton;
 import fr.maxlego08.zauctionhouse.discord.DiscordWebhookService;
+import fr.maxlego08.zauctionhouse.hooks.HMCRewardsBridge;
 import fr.maxlego08.zauctionhouse.services.*;
 import fr.maxlego08.zauctionhouse.utils.PerformanceDebug;
 import fr.maxlego08.zauctionhouse.utils.ZUtils;
@@ -55,6 +56,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
     private final AuctionOptionService auctionOptionService;
     private final PerformanceDebug performanceDebug;
     private final SearchService searchService;
+    private final HMCRewardsBridge hmcRewardsBridge;
 
     private final Map<Player, PlayerCache> caches = new ConcurrentHashMap<>();
     private final Map<StorageType, Map<Integer, Item>> storageItemsById = new EnumMap<>(StorageType.class);
@@ -74,6 +76,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         this.auctionOptionService = new OptionService(plugin);
         this.performanceDebug = new PerformanceDebug(plugin);
         this.searchService = new SearchService(plugin);
+        this.hmcRewardsBridge = new HMCRewardsBridge(plugin);
 
         for (StorageType value : StorageType.values()) {
             this.storageItemsById.put(value, new ConcurrentHashMap<>());
@@ -683,23 +686,25 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         clearPlayerCache(player, PlayerCacheKey.ITEMS_PURCHASED);
 
         var updateFuture = storageManager.updateItem(item, StorageType.DELETED);
-        giveItem(player, item);
+        var deliveryFuture = hmcRewardsBridge.runAfterClearInventory(player, () -> {
+            if (!player.isOnline()) return;
 
-        message(this.plugin, player, Message.ITEM_REMOVE_PURCHASED, "%items%", item.getItemDisplay());
+            giveItem(player, item);
+            message(this.plugin, player, Message.ITEM_REMOVE_PURCHASED, "%items%", item.getItemDisplay());
 
-        if (configuration.getActions().purchased().openInventory()) {
-            this.updateInventory(player);
-        } else {
-            this.plugin.getScheduler().runAtEntity(player, w -> {
-                if (player.isOnline()) player.closeInventory();
-            });
-        }
+            if (configuration.getActions().purchased().openInventory()) {
+                this.updateInventory(player);
+            } else {
+                this.plugin.getScheduler().runAtEntity(player, w -> {
+                    if (player.isOnline()) player.closeInventory();
+                });
+            }
 
-        callEvent(new AuctionRemovePurchasedItemEvent(item, player));
+            callEvent(new AuctionRemovePurchasedItemEvent(item, player));
+            logItemAction(LogType.REMOVE_PURCHASED, item, player, item.getSellerUniqueId(), "removed_purchased_item");
+        }, true);
 
-        logItemAction(LogType.REMOVE_PURCHASED, item, player, item.getSellerUniqueId(), "removed_purchased_item");
-
-        return updateFuture;
+        return CompletableFuture.allOf(updateFuture, deliveryFuture);
 
     }
 
@@ -1185,6 +1190,10 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
     @Override
     public void removeAllPurchasedItems(Player player) {
+        hmcRewardsBridge.runAfterClearInventory(player, () -> removeAllPurchasedItemsNow(player), true);
+    }
+
+    private void removeAllPurchasedItemsNow(Player player) {
         var configuration = this.plugin.getConfiguration();
         var storageManager = this.plugin.getStorageManager();
         var freeSpace = configuration.getActions().purchased().freeSpace();
