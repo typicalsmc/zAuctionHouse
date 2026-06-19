@@ -224,6 +224,7 @@ item-remove-expired: "#e6fff3Acabas de recoger %items% #e6fff3de los objetos cad
 
 # Recogida de los objetos comprados
 item-remove-purchased: "#e6fff3Acabas de recoger %items% #e6fff3de los objetos comprados."
+item-rewards-queue-failed: "<error>No se pudieron poner tus recompensas en HMCRewards. Inténtalo de nuevo más tarde."
 
 # Recogida del inventario de tus objetos
 item-remove-selling: "#e6fff3Acabas de recoger %items% #e6fff3de tus objetos."
@@ -599,6 +600,7 @@ admin-option-reset: "<success>Todas las opciones de <white>%player%<success> han
 admin-option-list-header: "<primary>Opciones para <white>%player%<primary>:"
 
 remove-all-items: "#e6fff3Has retirado <white>%amount%<#e6fff3> objeto(s)."
+remove-all-items-queued: "#e6fff3Se han puesto <white>%amount%<#e6fff3> objeto(s) en <white>/rewards<#e6fff3>."
 
 #=============================================================================
 # ADMIN LOGS MESSAGES

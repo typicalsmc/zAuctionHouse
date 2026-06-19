@@ -44,6 +44,7 @@ public class ExpireService implements AuctionExpireService {
         var storageManager = this.plugin.getStorageManager();
 
         this.auctionManager.clearPlayersCache(PlayerCacheKey.ITEMS_LISTED, PlayerCacheKey.ITEMS_SEARCH); // Suppression du cache global
+        clearItemOwnerCaches(item, storageType);
 
         var offlineSeller = item.getSeller();
         if (offlineSeller.isOnline()) {
@@ -84,6 +85,7 @@ public class ExpireService implements AuctionExpireService {
         } else {
 
             item.setStatus(ItemStatus.DELETED);
+            this.auctionManager.removeItem(storageType, item);
             storageManager.updateItem(item, StorageType.DELETED);
         }
 
@@ -130,6 +132,7 @@ public class ExpireService implements AuctionExpireService {
                     this.auctionManager.clearPlayerCache(sellerPlayer, PlayerCacheKey.ITEMS_SELLING, PlayerCacheKey.ITEMS_EXPIRED);
                 }
             }
+            clearItemOwnerCaches(item, storageType);
         }
 
         if (storageType == StorageType.LISTED) {
@@ -202,12 +205,47 @@ public class ExpireService implements AuctionExpireService {
             // Items from EXPIRED storage go to DELETED
             for (Item item : validItems) {
                 item.setStatus(ItemStatus.DELETED);
+                this.auctionManager.removeItem(storageType, item);
             }
 
             // Batch update all items to DELETED
             Map<StorageType, List<Item>> batchUpdate = new EnumMap<>(StorageType.class);
             batchUpdate.put(StorageType.DELETED, validItems);
             storageManager.updateItems(batchUpdate);
+        }
+    }
+
+    private void clearItemOwnerCaches(Item item, StorageType storageType) {
+        switch (storageType) {
+            case LISTED -> {
+                var offlineSeller = item.getSeller();
+                if (offlineSeller.isOnline()) {
+                    var sellerPlayer = offlineSeller.getPlayer();
+                    if (sellerPlayer != null) {
+                        this.auctionManager.clearPlayerCache(sellerPlayer, PlayerCacheKey.ITEMS_SELLING, PlayerCacheKey.ITEMS_EXPIRED);
+                    }
+                }
+            }
+            case EXPIRED -> {
+                var offlineSeller = item.getSeller();
+                if (offlineSeller.isOnline()) {
+                    var sellerPlayer = offlineSeller.getPlayer();
+                    if (sellerPlayer != null) {
+                        this.auctionManager.clearPlayerCache(sellerPlayer, PlayerCacheKey.ITEMS_EXPIRED);
+                    }
+                }
+            }
+            case PURCHASED -> {
+                var buyerUniqueId = item.getBuyerUniqueId();
+                if (buyerUniqueId != null) {
+                    var buyer = this.plugin.getServer().getPlayer(buyerUniqueId);
+                    if (buyer != null) {
+                        this.auctionManager.clearPlayerCache(buyer, PlayerCacheKey.ITEMS_PURCHASED);
+                    }
+                }
+            }
+            default -> {
+            }
         }
     }
 }

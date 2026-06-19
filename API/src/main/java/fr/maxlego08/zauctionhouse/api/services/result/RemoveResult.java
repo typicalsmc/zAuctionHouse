@@ -5,7 +5,7 @@ package fr.maxlego08.zauctionhouse.api.services.result;
  *
  * @param success    whether the remove operation was successful
  * @param message    a human-readable message describing the result
- * @param itemGiven  whether the item was given directly to the player's inventory
+ * @param itemGiven  whether the item was given directly to the player's inventory; false when queued in rewards
  * @param failReason the reason for failure (NONE if successful)
  */
 public record RemoveResult(
@@ -67,6 +67,7 @@ public record RemoveResult(
 
     /**
      * Checks if the item was given directly to the player's inventory.
+     * Expired and purchased claims may succeed with {@code false} when items were queued in HMCRewards.
      *
      * @return {@code true} if the item was added to the player's inventory
      */

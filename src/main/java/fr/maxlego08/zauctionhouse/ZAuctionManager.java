@@ -63,6 +63,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
     private final Map<UUID, IntList> idsListedByOwner = new ConcurrentHashMap<>();
     private final Map<UUID, IntList> idsExpiredByOwner = new ConcurrentHashMap<>();
     private final Map<UUID, IntList> idsPurchasedByBuyer = new ConcurrentHashMap<>();
+    private final Map<StorageType, Long> nextExpirationByStorageType = new ConcurrentHashMap<>();
     private SortedItemsCache sortedItemsCache;
 
     public ZAuctionManager(AuctionPlugin plugin) {
@@ -80,6 +81,9 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
         for (StorageType value : StorageType.values()) {
             this.storageItemsById.put(value, new ConcurrentHashMap<>());
+            if (tracksExpiration(value)) {
+                this.nextExpirationByStorageType.put(value, Long.MAX_VALUE);
+            }
         }
 
     }
@@ -97,6 +101,8 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
     @Override
     public void openMainAuction(Player player, int page) {
+        processExpirationsIfDue(StorageType.LISTED);
+
         var cache = getCache(player);
 
         // Reset category filter if configured
@@ -146,6 +152,8 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
      * @return CompletableFuture that completes when the cache is ready
      */
     public CompletableFuture<Void> prepareCacheAsync(Player player) {
+        processExpirationsIfDue(StorageType.LISTED);
+
         return sortedItemsCache.ensureCacheValidAsync().thenRun(() -> {
             // Now compute the player's cache (this is fast after global cache is ready)
             var cache = getCache(player);
@@ -219,6 +227,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
     @Override
     public List<Item> getItems(StorageType storageType) {
+        processExpirationsIfDue(storageType);
         return new ArrayList<>(this.storageItemsById.getOrDefault(storageType, Map.of()).values());
     }
 
@@ -237,6 +246,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         var storage = this.storageItemsById.get(storageType);
         storage.put(item.getId(), item);
         this.indexItem(storageType, item);
+        updateNextExpirationOnAdd(storageType, item);
 
         if (storageType == StorageType.LISTED) {
             this.plugin.getCategoryManager().invalidateCategoryCountCache();
@@ -257,6 +267,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         Item removed = storage.remove(itemId);
         if (removed != null) {
             this.deindexItem(storageType, removed);
+            updateNextExpirationOnRemove(storageType, removed);
 
             if (storageType == StorageType.LISTED) {
                 this.plugin.getCategoryManager().invalidateCategoryCountCache();
@@ -278,6 +289,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
     @Override
     public IntList getItemIdsListedForSale(Player player) {
         long startTime = performanceDebug.start();
+        processExpirationsIfDue(StorageType.LISTED);
 
         var cache = getCache(player);
         var sort = cache.get(PlayerCacheKey.ITEM_SORT, this.plugin.getConfiguration().getSort().defaultSort());
@@ -300,17 +312,20 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
     @Override
     public List<Item> getExpiredItems(Player player) {
+        processExpirationsIfDue(StorageType.EXPIRED);
         IntList ids = getCache(player).getOrCompute(PlayerCacheKey.ITEMS_EXPIRED, () -> getItemIds(StorageType.EXPIRED, item -> item.getSellerUniqueId().equals(player.getUniqueId()), Comparator.comparing(Item::getExpiredAt)));
         return resolveItems(StorageType.EXPIRED, ids);
     }
 
     @Override
     public List<Item> getExpiredItems(UUID uniqueId) {
+        processExpirationsIfDue(StorageType.EXPIRED);
         return resolveItems(StorageType.EXPIRED, getItemIds(StorageType.EXPIRED, item -> item.getSellerUniqueId().equals(uniqueId), Comparator.comparing(Item::getExpiredAt)));
     }
 
     @Override
     public List<Item> getPlayerSellingItems(Player player) {
+        processExpirationsIfDue(StorageType.LISTED);
         IntList ids = getCache(player).getOrCompute(PlayerCacheKey.ITEMS_SELLING, () -> getItemIds(StorageType.LISTED, item -> item.getSellerUniqueId().equals(player.getUniqueId()) && item.getStatus() != ItemStatus.DELETED, Comparator.comparing(Item::getExpiredAt)));
         List<Item> items = resolveItems(StorageType.LISTED, ids);
 
@@ -334,6 +349,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
     @Override
     public List<Item> getPlayerSellingItems(UUID uniqueId) {
+        processExpirationsIfDue(StorageType.LISTED);
         List<Item> items = resolveItems(StorageType.LISTED, getItemIds(StorageType.LISTED, item -> item.getSellerUniqueId().equals(uniqueId) && item.getStatus() != ItemStatus.DELETED, Comparator.comparing(Item::getExpiredAt)));
 
         List<Item> expiredItems = new ArrayList<>();
@@ -355,6 +371,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
     @Override
     public List<Item> getPurchasedItems(Player player) {
+        processExpirationsIfDue(StorageType.PURCHASED);
         IntList ids = getCache(player).getOrCompute(PlayerCacheKey.ITEMS_PURCHASED, () -> getItemIds(StorageType.PURCHASED, item -> item.getBuyerUniqueId() != null && item.getBuyerUniqueId().equals(player.getUniqueId()), Comparator.comparing(Item::getExpiredAt)));
         List<Item> items = resolveItems(StorageType.PURCHASED, ids);
 
@@ -378,6 +395,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
     @Override
     public List<Item> getPurchasedItems(UUID uniqueId) {
+        processExpirationsIfDue(StorageType.PURCHASED);
         List<Item> items = resolveItems(StorageType.PURCHASED, getItemIds(StorageType.PURCHASED, item -> item.getBuyerUniqueId() != null && item.getBuyerUniqueId().equals(uniqueId), Comparator.comparing(Item::getExpiredAt)));
 
         List<Item> expiredItems = new ArrayList<>();
@@ -400,6 +418,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
     @Override
     public List<Item> resolveItems(StorageType storageType, IntList ids) {
         long startTime = performanceDebug.start();
+        processExpirationsIfDue(storageType);
 
         if (ids == null || ids.isEmpty()) {
             performanceDebug.end("resolveItems[" + storageType + "]", startTime, "empty ids");
@@ -427,6 +446,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
     @Override
     public List<Item> resolveItemsForPage(StorageType storageType, IntList allIds, int page, int pageSize) {
         long startTime = performanceDebug.start();
+        processExpirationsIfDue(storageType);
 
         if (allIds == null || allIds.isEmpty()) {
             performanceDebug.end("resolveItemsForPage[" + storageType + "]", startTime, "empty ids");
@@ -454,6 +474,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
     }
 
     public List<Item> onPlayerOpenMenu(Player player) {
+        processExpirationsIfDue(StorageType.LISTED);
         IntList ids = getCache(player).get(PlayerCacheKey.ITEMS_LISTED, new IntArrayList());
         return resolveItems(StorageType.LISTED, ids);
     }
@@ -546,6 +567,79 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         ids.rem(itemId);
         if (ids.isEmpty()) {
             index.remove(owner);
+        }
+    }
+
+    private boolean tracksExpiration(StorageType storageType) {
+        return storageType == StorageType.LISTED || storageType == StorageType.EXPIRED || storageType == StorageType.PURCHASED;
+    }
+
+    private long getExpirationTime(Item item) {
+        var expiredAt = item.getExpiredAt();
+        if (expiredAt == null || expiredAt.getTime() == 0) return Long.MAX_VALUE;
+        return expiredAt.getTime();
+    }
+
+    private void updateNextExpirationOnAdd(StorageType storageType, Item item) {
+        if (!tracksExpiration(storageType)) return;
+
+        long expiresAt = getExpirationTime(item);
+        if (expiresAt == Long.MAX_VALUE) return;
+
+        this.nextExpirationByStorageType.merge(storageType, expiresAt, Math::min);
+    }
+
+    private void updateNextExpirationOnRemove(StorageType storageType, Item item) {
+        if (!tracksExpiration(storageType)) return;
+
+        long expiresAt = getExpirationTime(item);
+        long currentNext = this.nextExpirationByStorageType.getOrDefault(storageType, Long.MAX_VALUE);
+        if (expiresAt <= currentNext) {
+            this.nextExpirationByStorageType.put(storageType, findNextExpiration(storageType));
+        }
+    }
+
+    private long findNextExpiration(StorageType storageType) {
+        Map<Integer, Item> storage = this.storageItemsById.get(storageType);
+        if (storage == null || storage.isEmpty()) return Long.MAX_VALUE;
+
+        long nextExpiration = Long.MAX_VALUE;
+        for (Item item : storage.values()) {
+            nextExpiration = Math.min(nextExpiration, getExpirationTime(item));
+        }
+        return nextExpiration;
+    }
+
+    private void processExpirationsIfDue(StorageType storageType) {
+        if (!tracksExpiration(storageType)) return;
+
+        long now = System.currentTimeMillis();
+        long nextExpiration = this.nextExpirationByStorageType.getOrDefault(storageType, Long.MAX_VALUE);
+        if (nextExpiration == Long.MAX_VALUE || nextExpiration > now) return;
+
+        Map<Integer, Item> storage = this.storageItemsById.get(storageType);
+        if (storage == null || storage.isEmpty()) {
+            this.nextExpirationByStorageType.put(storageType, Long.MAX_VALUE);
+            return;
+        }
+
+        List<Item> expiredItems = new ArrayList<>();
+        long nextKnownExpiration = Long.MAX_VALUE;
+        for (Item item : storage.values()) {
+            long expiresAt = getExpirationTime(item);
+            if (expiresAt == Long.MAX_VALUE) continue;
+
+            if (expiresAt <= now) {
+                expiredItems.add(item);
+            } else {
+                nextKnownExpiration = Math.min(nextKnownExpiration, expiresAt);
+            }
+        }
+
+        this.nextExpirationByStorageType.put(storageType, nextKnownExpiration);
+
+        if (!expiredItems.isEmpty()) {
+            this.auctionExpireService.processExpiredItems(expiredItems, storageType);
         }
     }
 
@@ -653,27 +747,28 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         var configuration = this.plugin.getConfiguration();
         var storageManager = this.plugin.getStorageManager();
 
-        removeItem(StorageType.EXPIRED, item);
-        clearPlayerCache(player, PlayerCacheKey.ITEMS_EXPIRED);
+        return queueClaimRewards(player, item).thenCompose(ignored -> {
+            removeItem(StorageType.EXPIRED, item);
+            clearPlayerCache(player, PlayerCacheKey.ITEMS_EXPIRED);
 
-        var updateFuture = storageManager.updateItem(item, StorageType.DELETED);
-        giveItem(player, item);
+            var updateFuture = storageManager.updateItem(item, StorageType.DELETED);
 
-        message(this.plugin, player, Message.ITEM_REMOVE_EXPIRED, "%items%", item.getItemDisplay());
+            message(this.plugin, player, Message.ITEM_REMOVE_EXPIRED, "%items%", item.getItemDisplay());
 
-        if (configuration.getActions().expired().openInventory()) {
-            this.updateInventory(player);
-        } else {
-            this.plugin.getScheduler().runAtEntity(player, w -> {
-                if (player.isOnline()) player.closeInventory();
-            });
-        }
+            if (configuration.getActions().expired().openInventory()) {
+                this.updateInventory(player);
+            } else {
+                this.plugin.getScheduler().runAtEntity(player, w -> {
+                    if (player.isOnline()) player.closeInventory();
+                });
+            }
 
-        callEvent(new AuctionRemoveExpiredItemEvent(item, player));
+            callEvent(new AuctionRemoveExpiredItemEvent(item, player));
 
-        logItemAction(LogType.REMOVE_EXPIRED, item, player, null, "removed_expired_item");
+            logItemAction(LogType.REMOVE_EXPIRED, item, player, null, "removed_expired_item");
 
-        return updateFuture;
+            return updateFuture;
+        });
     }
 
     @Override
@@ -682,14 +777,11 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         var configuration = this.plugin.getConfiguration();
         var storageManager = this.plugin.getStorageManager();
 
-        removeItem(StorageType.PURCHASED, item);
-        clearPlayerCache(player, PlayerCacheKey.ITEMS_PURCHASED);
+        return queueClaimRewards(player, item).thenCompose(ignored -> {
+            removeItem(StorageType.PURCHASED, item);
+            clearPlayerCache(player, PlayerCacheKey.ITEMS_PURCHASED);
 
-        var updateFuture = storageManager.updateItem(item, StorageType.DELETED);
-        var deliveryFuture = hmcRewardsBridge.runAfterClearInventory(player, () -> {
-            if (!player.isOnline()) return;
-
-            giveItem(player, item);
+            var updateFuture = storageManager.updateItem(item, StorageType.DELETED);
             message(this.plugin, player, Message.ITEM_REMOVE_PURCHASED, "%items%", item.getItemDisplay());
 
             if (configuration.getActions().purchased().openInventory()) {
@@ -702,9 +794,9 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
             callEvent(new AuctionRemovePurchasedItemEvent(item, player));
             logItemAction(LogType.REMOVE_PURCHASED, item, player, item.getSellerUniqueId(), "removed_purchased_item");
-        }, true);
 
-        return CompletableFuture.allOf(updateFuture, deliveryFuture);
+            return updateFuture;
+        });
 
     }
 
@@ -969,6 +1061,31 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         } else plugin.getLogger().severe("give item not implemented");
     }
 
+    private CompletableFuture<Void> queueClaimRewards(Player player, Item item) {
+        if (!(item instanceof AuctionItem auctionItem)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Only auction items can be queued as HMCRewards rewards"));
+        }
+
+        var itemStacks = auctionItem.getItemStacks().stream().map(ItemStack::clone).toList();
+        return this.hmcRewardsBridge.queueItemRewards(player, itemStacks).exceptionallyCompose(throwable -> {
+            CompletableFuture<Void> failure = new CompletableFuture<>();
+            this.plugin.getScheduler().runAtEntity(player, task -> {
+                message(this.plugin, player, Message.ITEM_REWARDS_QUEUE_FAILED);
+                failure.completeExceptionally(throwable);
+            });
+            return failure;
+        });
+    }
+
+    private List<ItemStack> claimRewardStacks(Collection<Item> items) {
+        return items.stream()
+                .filter(AuctionItem.class::isInstance)
+                .map(AuctionItem.class::cast)
+                .flatMap(auctionItem -> auctionItem.getItemStacks().stream())
+                .map(ItemStack::clone)
+                .toList();
+    }
+
     @Override
     public void updateListedItems(Item item, boolean added, Player ignoredPlayer) {
 
@@ -1123,18 +1240,29 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
     public void removeAllExpiredItems(Player player) {
         var configuration = this.plugin.getConfiguration();
         var storageManager = this.plugin.getStorageManager();
-        var freeSpace = configuration.getActions().expired().freeSpace();
 
         var items = new ArrayList<>(getExpiredItems(player));
         if (items.isEmpty()) return;
 
+        var rewardStacks = claimRewardStacks(items);
+        hmcRewardsBridge.queueItemRewards(player, rewardStacks).whenComplete((ignored, throwable) -> {
+            this.plugin.getScheduler().runAtEntity(player, task -> {
+                if (throwable != null) {
+                    message(this.plugin, player, Message.ITEM_REWARDS_QUEUE_FAILED);
+                    return;
+                }
+
+                removeAllExpiredItemsNow(player, items, storageManager, configuration);
+            });
+        });
+    }
+
+    private void removeAllExpiredItemsNow(Player player, List<Item> items, fr.maxlego08.zauctionhouse.api.storage.StorageManager storageManager, fr.maxlego08.zauctionhouse.api.configuration.Configuration configuration) {
         int given = 0;
         for (Item item : items) {
-            if (freeSpace && !item.canReceiveItem(player)) break;
-
+            item.setStatus(ItemStatus.DELETED);
             removeItem(StorageType.EXPIRED, item);
             storageManager.updateItem(item, StorageType.DELETED);
-            giveItem(player, item);
             callEvent(new AuctionRemoveExpiredItemEvent(item, player));
             logItemAction(LogType.REMOVE_EXPIRED, item, player, null, "removed_expired_item_bulk");
             given++;
@@ -1142,7 +1270,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
         if (given > 0) {
             clearPlayerCache(player, PlayerCacheKey.ITEMS_EXPIRED);
-            message(this.plugin, player, Message.REMOVE_ALL_ITEMS, "%amount%", String.valueOf(given));
+            message(this.plugin, player, Message.REMOVE_ALL_ITEMS_QUEUED, "%amount%", String.valueOf(given));
         }
 
         if (configuration.getActions().expired().openInventory()) {
@@ -1190,24 +1318,31 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
     @Override
     public void removeAllPurchasedItems(Player player) {
-        hmcRewardsBridge.runAfterClearInventory(player, () -> removeAllPurchasedItemsNow(player), true);
-    }
-
-    private void removeAllPurchasedItemsNow(Player player) {
         var configuration = this.plugin.getConfiguration();
         var storageManager = this.plugin.getStorageManager();
-        var freeSpace = configuration.getActions().purchased().freeSpace();
 
         var items = new ArrayList<>(getPurchasedItems(player));
         if (items.isEmpty()) return;
 
+        var rewardStacks = claimRewardStacks(items);
+        hmcRewardsBridge.queueItemRewards(player, rewardStacks).whenComplete((ignored, throwable) -> {
+            this.plugin.getScheduler().runAtEntity(player, task -> {
+                if (throwable != null) {
+                    message(this.plugin, player, Message.ITEM_REWARDS_QUEUE_FAILED);
+                    return;
+                }
+
+                removeAllPurchasedItemsNow(player, items, storageManager, configuration);
+            });
+        });
+    }
+
+    private void removeAllPurchasedItemsNow(Player player, List<Item> items, fr.maxlego08.zauctionhouse.api.storage.StorageManager storageManager, fr.maxlego08.zauctionhouse.api.configuration.Configuration configuration) {
         int given = 0;
         for (Item item : items) {
-            if (freeSpace && !item.canReceiveItem(player)) break;
-
+            item.setStatus(ItemStatus.DELETED);
             removeItem(StorageType.PURCHASED, item);
             storageManager.updateItem(item, StorageType.DELETED);
-            giveItem(player, item);
             callEvent(new AuctionRemovePurchasedItemEvent(item, player));
             logItemAction(LogType.REMOVE_PURCHASED, item, player, item.getSellerUniqueId(), "removed_purchased_item_bulk");
             given++;
@@ -1215,7 +1350,7 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
 
         if (given > 0) {
             clearPlayerCache(player, PlayerCacheKey.ITEMS_PURCHASED);
-            message(this.plugin, player, Message.REMOVE_ALL_ITEMS, "%amount%", String.valueOf(given));
+            message(this.plugin, player, Message.REMOVE_ALL_ITEMS_QUEUED, "%amount%", String.valueOf(given));
         }
 
         if (configuration.getActions().purchased().openInventory()) {

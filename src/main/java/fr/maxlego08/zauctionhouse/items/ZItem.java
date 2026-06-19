@@ -160,7 +160,11 @@ public abstract class ZItem implements Item {
 
     @Override
     public String getRemainingTime() {
-        var remainingMilliSeconds = this.expiredAt.getTime() - System.currentTimeMillis();
+        if (this.expiredAt == null || this.expiredAt.getTime() == 0) {
+            return this.plugin.getConfiguration().getTime().getStringTime(0L);
+        }
+
+        var remainingMilliSeconds = Math.max(0L, this.expiredAt.getTime() - System.currentTimeMillis());
         return this.plugin.getConfiguration().getTime().getStringTime(remainingMilliSeconds);
     }
 

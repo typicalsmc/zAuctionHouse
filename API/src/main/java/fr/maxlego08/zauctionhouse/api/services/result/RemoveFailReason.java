@@ -46,6 +46,11 @@ public enum RemoveFailReason {
     INSUFFICIENT_SPACE,
 
     /**
+     * The claimed item could not be queued in HMCRewards.
+     */
+    REWARDS_QUEUE_FAILED,
+
+    /**
      * The player cannot remove items in the current world.
      */
     WORLD_RESTRICTED,

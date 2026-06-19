@@ -10,7 +10,7 @@ import java.util.concurrent.CompletableFuture;
  * Service responsible for removing items from the auction house.
  * <p>
  * This service handles item removal from different storage buckets (listed, expired, purchased)
- * and ensures proper item delivery back to the player's inventory.
+ * and ensures proper item delivery or reward queueing for later claim.
  */
 public interface AuctionRemoveService {
 
@@ -40,7 +40,7 @@ public interface AuctionRemoveService {
     CompletableFuture<RemoveResult> removeSellingItem(Player player, Item item);
 
     /**
-     * Removes an expired item and returns it to the player's inventory.
+     * Removes an expired item and queues it in HMCRewards for later claim.
      * <p>
      * Fires {@link fr.maxlego08.zauctionhouse.api.event.events.remove.AuctionPreRemoveExpiredItemEvent}
      * before removal which can be cancelled.
@@ -52,7 +52,7 @@ public interface AuctionRemoveService {
     CompletableFuture<RemoveResult> removeExpiredItem(Player player, Item item);
 
     /**
-     * Removes a purchased item and delivers it to the player's inventory.
+     * Removes a purchased item and queues it in HMCRewards for later claim.
      * <p>
      * Fires {@link fr.maxlego08.zauctionhouse.api.event.events.remove.AuctionPreRemovePurchasedItemEvent}
      * before removal which can be cancelled.

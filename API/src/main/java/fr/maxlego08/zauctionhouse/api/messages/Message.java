@@ -74,6 +74,7 @@ public enum Message {
     ITEM_REMOVE_LISTED("#e6fff3You just removed %items% #e6fff3from the listed items."),
     ITEM_REMOVE_EXPIRED("#e6fff3You just removed %items% #e6fff3from the expired items."),
     ITEM_REMOVE_PURCHASED("#e6fff3You just removed %items% #e6fff3from the purchased items."),
+    ITEM_REWARDS_QUEUE_FAILED("<error>Unable to queue your item rewards. Please try again later."),
     ITEM_REMOVE_SELLING("#e6fff3You just removed %items% #e6fff3from your items."),
 
     ITEM_SOLD("#e6fff3You just sold %items% #e6fff3for #92bed8%price%#e6fff3."),
@@ -184,6 +185,7 @@ public enum Message {
     ADMIN_OPTION_LIST_HEADER("<primary>Options for <white>%player%<primary>:"),
 
     REMOVE_ALL_ITEMS("#e6fff3You have retrieved <white>%amount%<#e6fff3> item(s)."),
+    REMOVE_ALL_ITEMS_QUEUED("#e6fff3Queued <white>%amount%<#e6fff3> item(s) in <white>/rewards<#e6fff3>."),
 
     COMMAND_DESCRIPTION_AUCTION_ADMIN_LOGS("Manage auction logs"),
     COMMAND_DESCRIPTION_AUCTION_ADMIN_LOGS_PURGE("Delete logs older than X days"),

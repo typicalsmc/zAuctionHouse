@@ -224,6 +224,7 @@ item-remove-expired: "#e6fff3คุณได้ลบ %items% #e6fff3ออก�
 #
 # ลบออกจากรายการสินค้าที่ซื้อแล้ว
 item-remove-purchased: "#e6fff3คุณได้ลบ %items% #e6fff3ออกจากรายการสินค้าที่ซื้อแล้ว."
+item-rewards-queue-failed: "<error>ไม่สามารถเพิ่มรางวัลไอเทมเข้า HMCRewards ได้ โปรดลองใหม่ภายหลัง."
 #
 # ลบออกจาก inventory ไอเท็มของคุณเอง
 item-remove-selling: "#e6fff3คุณได้ลบ %items% #e6fff3ออกจากไอเท็มของคุณ."
@@ -599,6 +600,7 @@ admin-option-reset: "<success>ตัวเลือกทั้งหมดข�
 admin-option-list-header: "<primary>ตัวเลือกสำหรับ <white>%player%<primary>:"
 
 remove-all-items: "#e6fff3คุณได้รับไอเทมคืนจำนวน <white>%amount%<#e6fff3> ชิ้น"
+remove-all-items-queued: "#e6fff3เพิ่มไอเทมจำนวน <white>%amount%<#e6fff3> ชิ้นเข้า <white>/rewards<#e6fff3> แล้ว"
 
 #=============================================================================
 # ADMIN LOGS MESSAGES

@@ -225,6 +225,9 @@ item-remove-expired: "#e6fff3You just removed %items% #e6fff3from the expired it
 # Removing from purchased items
 item-remove-purchased: "#e6fff3You just removed %items% #e6fff3from the purchased items."
 
+# Shown when claimed item rewards cannot be queued in HMCRewards.
+item-rewards-queue-failed: "<error>Unable to queue your item rewards. Please try again later."
+
 # Removing from selling (your items) inventory
 item-remove-selling: "#e6fff3You just removed %items% #e6fff3from your items."
 
@@ -671,6 +674,7 @@ admin-option-list-header: "<primary>Options for <white>%player%<primary>:"
 # Available placeholders:
 #   %amount% - Number of items retrieved
 remove-all-items: "#e6fff3You have retrieved <white>%amount%<#e6fff3> item(s)."
+remove-all-items-queued: "#e6fff3Queued <white>%amount%<#e6fff3> item(s) in <white>/rewards<#e6fff3>."
 
 #=============================================================================
 # ADMIN LOGS MESSAGES

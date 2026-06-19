@@ -224,6 +224,7 @@ item-remove-expired: "#e6fff3Vous venez de retirer %items% #e6fff3des items expi
 
 # Retrait des items achetés
 item-remove-purchased: "#e6fff3Vous venez de retirer %items% #e6fff3des items achetés."
+item-rewards-queue-failed: "<error>Impossible d'ajouter vos récompenses dans HMCRewards. Veuillez réessayer plus tard."
 
 # Retrait depuis l'inventaire de vos items
 item-remove-selling: "#e6fff3Vous venez de retirer %items% #e6fff3de vos items."
@@ -599,6 +600,7 @@ admin-option-reset: "<success>Toutes les options de <white>%player%<success> ont
 admin-option-list-header: "<primary>Options pour <white>%player%<primary> :"
 
 remove-all-items: "#e6fff3Vous avez recupere <white>%amount%<#e6fff3> item(s)."
+remove-all-items-queued: "#e6fff3<white>%amount%<#e6fff3> item(s) ajouté(s) dans <white>/rewards<#e6fff3>."
 
 #=============================================================================
 # ADMIN LOGS MESSAGES

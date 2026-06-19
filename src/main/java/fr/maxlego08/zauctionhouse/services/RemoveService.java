@@ -15,6 +15,7 @@ import fr.maxlego08.zauctionhouse.api.messages.Message;
 import fr.maxlego08.zauctionhouse.api.services.AuctionRemoveService;
 import fr.maxlego08.zauctionhouse.api.services.result.RemoveFailReason;
 import fr.maxlego08.zauctionhouse.api.services.result.RemoveResult;
+import fr.maxlego08.zauctionhouse.hooks.RewardsQueueException;
 import org.bukkit.entity.Player;
 
 import java.util.concurrent.CompletableFuture;
@@ -107,12 +108,6 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
         var manager = this.plugin.getAuctionManager();
         var logger = this.plugin.getLogger();
 
-        var expiredConfig = this.plugin.getConfiguration().getActions().expired();
-        if (expiredConfig.freeSpace() && !item.canReceiveItem(player)) {
-            message(this.plugin, player, Message.NOT_ENOUGH_SPACE);
-            return CompletableFuture.completedFuture(RemoveResult.failure("Not enough space", RemoveFailReason.INSUFFICIENT_SPACE));
-        }
-
         if (item.isExpired()) {
             logger.info("Item expired (Remove Expired)");
             manager.clearPlayerCache(player, PlayerCacheKey.ITEMS_EXPIRED);
@@ -127,7 +122,7 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
             return CompletableFuture.completedFuture(RemoveResult.failure("Item not in removed status", RemoveFailReason.INVALID_ITEM_STATUS));
         }
 
-        return executeRemoval(ItemStatus.DELETED, player, item, () -> manager.updateInventory(player), () -> this.plugin.getAuctionManager().removeExpiredItem(player, item), StorageType.EXPIRED, StorageType.DELETED);
+        return executeRemoval(ItemStatus.DELETED, player, item, () -> manager.updateInventory(player), () -> this.plugin.getAuctionManager().removeExpiredItem(player, item), StorageType.EXPIRED, StorageType.DELETED, false);
     }
 
     @Override
@@ -140,12 +135,6 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
 
         var manager = this.plugin.getAuctionManager();
         var logger = this.plugin.getLogger();
-
-        var purchasedConfig = this.plugin.getConfiguration().getActions().purchased();
-        if (purchasedConfig.freeSpace() && !item.canReceiveItem(player)) {
-            message(this.plugin, player, Message.NOT_ENOUGH_SPACE);
-            return CompletableFuture.completedFuture(RemoveResult.failure("Not enough space", RemoveFailReason.INSUFFICIENT_SPACE));
-        }
 
         if (item.isExpired()) {
             logger.info("Item expired (Remove Purchased)");
@@ -161,7 +150,7 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
             return CompletableFuture.completedFuture(RemoveResult.failure("Item not in purchased status", RemoveFailReason.INVALID_ITEM_STATUS));
         }
 
-        return executeRemoval(ItemStatus.DELETED, player, item, () -> manager.updateInventory(player), () -> manager.removePurchasedItem(player, item), StorageType.PURCHASED, StorageType.DELETED);
+        return executeRemoval(ItemStatus.DELETED, player, item, () -> manager.updateInventory(player), () -> manager.removePurchasedItem(player, item), StorageType.PURCHASED, StorageType.DELETED, false);
     }
 
     /**
@@ -177,7 +166,12 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
      */
     private CompletableFuture<RemoveResult> executeRemoval(ItemStatus targetStatus, Player player, Item item, Runnable onUnavailable, Supplier<CompletableFuture<Void>> onLocalRemoval, StorageType storageType, StorageType destinationStorageType) {
 
-        var context = new RemovalContext(item, targetStatus, storageType, destinationStorageType, onUnavailable, onLocalRemoval);
+        return executeRemoval(targetStatus, player, item, onUnavailable, onLocalRemoval, storageType, destinationStorageType, true);
+    }
+
+    private CompletableFuture<RemoveResult> executeRemoval(ItemStatus targetStatus, Player player, Item item, Runnable onUnavailable, Supplier<CompletableFuture<Void>> onLocalRemoval, StorageType storageType, StorageType destinationStorageType, boolean itemGiven) {
+
+        var context = new RemovalContext(item, targetStatus, storageType, destinationStorageType, onUnavailable, onLocalRemoval, itemGiven);
         var performanceConfig = this.plugin.getConfiguration().getPerformance();
         var clusterBridge = this.plugin.getAuctionClusterBridge();
         var logger = this.plugin.getLogger();
@@ -244,7 +238,7 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
     private CompletableFuture<RemoveResult> unlockAndCompleteStep(RemovalContext context, AuctionClusterBridge clusterBridge, PerformanceConfiguration config) {
 
         return clusterBridge.unlockItem(context.item, context.token, context.storageType).orTimeout(config.unlockItemTimeoutMs(), TimeUnit.MILLISECONDS).thenApply(v -> {
-            context.result = RemoveResult.success("Item removed successfully", true);
+            context.result = RemoveResult.success("Item removed successfully", context.itemGiven);
             return context.result;
         });
     }
@@ -254,10 +248,16 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
      */
     private RemoveResult handleRemovalException(RemovalContext context, Throwable throwable, AuctionClusterBridge clusterBridge, Logger logger) {
 
+        Throwable cause = unwrap(throwable);
+        RewardsQueueException queueException = findCause(throwable, RewardsQueueException.class);
+
         // Log appropriately based on exception type
-        if (throwable.getCause() instanceof TimeoutException) {
+        if (queueException != null) {
+            logger.warning("HMCRewards queue failed for item " + context.item.getId() + ": " + queueException.getMessage());
+            context.result = RemoveResult.failure("Rewards queue failed", RemoveFailReason.REWARDS_QUEUE_FAILED);
+        } else if (cause instanceof TimeoutException) {
             logger.warning("Removal operation timed out for item " + context.item.getId());
-        } else if (throwable.getCause() instanceof IllegalStateException) {
+        } else if (cause instanceof IllegalStateException) {
             logger.warning("Removal unavailable for item " + context.item.getId() + ": " + throwable.getMessage());
         } else {
             logger.severe("Error during removal for item " + context.item.getId() + ": " + throwable.getMessage());
@@ -270,6 +270,25 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
         restoreStatusOnError(context, clusterBridge);
 
         return context.result != null ? context.result : RemoveResult.failure("Internal error", RemoveFailReason.INTERNAL_ERROR);
+    }
+
+    private Throwable unwrap(Throwable throwable) {
+        Throwable current = throwable;
+        while (current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current;
+    }
+
+    private <T extends Throwable> T findCause(Throwable throwable, Class<T> type) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (type.isInstance(current)) {
+                return type.cast(current);
+            }
+            current = current.getCause();
+        }
+        return null;
     }
 
     /**
@@ -308,13 +327,14 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
         final StorageType destinationStorageType;
         final Runnable onUnavailable;
         final Supplier<CompletableFuture<Void>> onLocalRemoval;
+        final boolean itemGiven;
 
         LockToken token;
         boolean statusChanged;
         boolean localRemovalCompleted;
         RemoveResult result;
 
-        RemovalContext(Item item, ItemStatus targetStatus, StorageType storageType, StorageType destinationStorageType, Runnable onUnavailable, Supplier<CompletableFuture<Void>> onLocalRemoval) {
+        RemovalContext(Item item, ItemStatus targetStatus, StorageType storageType, StorageType destinationStorageType, Runnable onUnavailable, Supplier<CompletableFuture<Void>> onLocalRemoval, boolean itemGiven) {
             this.item = item;
             this.oldStatus = item.getStatus();
             this.targetStatus = targetStatus;
@@ -322,6 +342,7 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
             this.destinationStorageType = destinationStorageType;
             this.onUnavailable = onUnavailable;
             this.onLocalRemoval = onLocalRemoval;
+            this.itemGiven = itemGiven;
             this.statusChanged = false;
         }
     }

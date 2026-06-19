@@ -58,9 +58,15 @@ public class ListedItemsButton extends PaginateButton {
         List<Item> pageItems = manager.resolveItemsForPage(StorageType.LISTED, itemIds, page, slots.size());
 
         // 3. Display items directly
-        for (int i = 0; i < pageItems.size(); i++) {
-            Item item = pageItems.get(i);
-            int slot = slots.get(i);
+        int slotIndex = 0;
+        for (Item item : pageItems) {
+            if (item.isExpired()) {
+                manager.getExpireService().processExpiredItem(item, StorageType.LISTED);
+                manager.clearPlayerCache(player, PlayerCacheKey.ITEMS_LISTED, PlayerCacheKey.ITEMS_SEARCH, PlayerCacheKey.ITEMS_SELLING);
+                continue;
+            }
+
+            int slot = slots.get(slotIndex++);
             var itemStack = item.buildItemStack(player);
             var button = inventoryEngine.addItem(isPlayerInventory(), slot, itemStack);
             if (button != null) {

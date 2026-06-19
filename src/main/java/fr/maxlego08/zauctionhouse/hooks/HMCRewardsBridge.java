@@ -1,9 +1,11 @@
 package fr.maxlego08.zauctionhouse.hooks;
 
+import com.hibiscusmc.hmcrewards.api.HMCRewardsAPI;
 import fr.maxlego08.zauctionhouse.api.AuctionPlugin;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 
-import java.lang.reflect.Method;
+import java.util.Collection;
 import java.util.concurrent.CompletableFuture;
 
 public final class HMCRewardsBridge {
@@ -15,48 +17,32 @@ public final class HMCRewardsBridge {
         this.plugin = plugin;
     }
 
-    public CompletableFuture<Void> runAfterClearInventory(Player player, Runnable task, boolean closeInventory) {
+    public CompletableFuture<Void> queueItemRewards(Player player, Collection<? extends ItemStack> items) {
         if (!plugin.getServer().getPluginManager().isPluginEnabled("HMCRewards")) {
-            return runDirect(task);
+            return unavailable("HMCRewards is not enabled");
         }
 
         try {
-            Class<?> apiClass = Class.forName("com.hibiscusmc.hmcrewards.api.HMCRewardsAPI");
-            Method getInstance = apiClass.getMethod("getInstance");
-            Object api = getInstance.invoke(null);
-            if (api == null) return runDirect(task);
-
-            Method runAfterClearInventory = apiClass.getMethod(
-                    "runAfterClearInventory",
-                    Player.class,
-                    Runnable.class,
-                    boolean.class
-            );
-            Object result = runAfterClearInventory.invoke(api, player, task, closeInventory);
-            if (result instanceof CompletableFuture<?> future) {
-                return future.thenApply(ignored -> null);
+            HMCRewardsAPI api = HMCRewardsAPI.getInstance();
+            if (api == null) {
+                return unavailable("HMCRewards API is not available");
             }
-        } catch (ReflectiveOperationException | LinkageError exception) {
+            return api.queueItemStacks(player, items).exceptionallyCompose(throwable -> CompletableFuture.failedFuture(new RewardsQueueException("Failed to queue HMCRewards item rewards", throwable)));
+        } catch (RuntimeException | LinkageError exception) {
             warn(exception);
+            return CompletableFuture.failedFuture(new RewardsQueueException("Failed to queue HMCRewards item rewards", exception));
         }
-
-        return runDirect(task);
     }
 
-    private CompletableFuture<Void> runDirect(Runnable task) {
-        try {
-            task.run();
-            return CompletableFuture.completedFuture(null);
-        } catch (Throwable throwable) {
-            CompletableFuture<Void> future = new CompletableFuture<>();
-            future.completeExceptionally(throwable);
-            return future;
-        }
+    private CompletableFuture<Void> unavailable(String message) {
+        RewardsQueueException exception = new RewardsQueueException(message);
+        warn(exception);
+        return CompletableFuture.failedFuture(exception);
     }
 
     private void warn(Throwable throwable) {
         if (warned) return;
         warned = true;
-        plugin.getLogger().warning("HMCRewards clear-inventory bridge unavailable: " + throwable.getMessage());
+        plugin.getLogger().warning("HMCRewards queue bridge unavailable: " + throwable.getMessage());
     }
 }
