@@ -669,44 +669,31 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         var configuration = this.plugin.getConfiguration();
         var storageManager = this.plugin.getStorageManager();
 
-        item.setStatus(ItemStatus.REMOVED);
-        removeItem(StorageType.LISTED, item);
+        return queueClaimRewards(player, item).thenCompose(ignored -> {
+            item.setStatus(ItemStatus.DELETED);
+            removeItem(StorageType.LISTED, item);
 
-        this.updateListedItems(item, false, player);
-        clearPlayerCache(player, PlayerCacheKey.ITEMS_SELLING, PlayerCacheKey.ITEMS_EXPIRED); // Suppression du cache du joueur
+            this.updateListedItems(item, false, player);
+            clearPlayerCache(player, PlayerCacheKey.ITEMS_LISTED, PlayerCacheKey.ITEMS_SELLING, PlayerCacheKey.ITEMS_SEARCH);
 
-        CompletableFuture<Void> updateFuture;
+            var updateFuture = storageManager.updateItem(item, StorageType.DELETED);
 
-        if (configuration.getActions().listed().giveItem() && item.canReceiveItem(player)) {
+            message(this.plugin, player, Message.ITEM_REMOVE_LISTED, "%items%", item.getItemDisplay());
 
-            updateFuture = storageManager.updateItem(item, StorageType.DELETED);
-            giveItem(player, item);
+            if (configuration.getActions().listed().openInventory()) {
+                openMainAuction(player, getCache(player).get(PlayerCacheKey.CURRENT_PAGE, 1));
+            } else {
+                this.plugin.getScheduler().runAtEntity(player, w -> {
+                    if (player.isOnline()) player.closeInventory();
+                });
+            }
 
-        } else {
+            callEvent(new AuctionRemoveListedItemEvent(item, player));
 
-            var expiration = configuration.getExpireExpiration().getExpiration(player);
-            long expiredAt = expiration > 0 ? System.currentTimeMillis() + (expiration * 1000) : 0;
-            item.setExpiredAt(new Date(expiredAt));
+            logItemAction(LogType.REMOVE_LISTED, item, player, null, "removed_from_listed");
 
-            addItem(StorageType.EXPIRED, item);
-            updateFuture = storageManager.updateItem(item, StorageType.EXPIRED);
-        }
-
-        message(this.plugin, player, Message.ITEM_REMOVE_LISTED, "%items%", item.getItemDisplay());
-
-        if (configuration.getActions().listed().openInventory()) {
-            openMainAuction(player, getCache(player).get(PlayerCacheKey.CURRENT_PAGE, 1));
-        } else {
-            this.plugin.getScheduler().runAtEntity(player, w -> {
-                if (player.isOnline()) player.closeInventory();
-            });
-        }
-
-        callEvent(new AuctionRemoveListedItemEvent(item, player));
-
-        logItemAction(LogType.REMOVE_LISTED, item, player, null, "removed_from_listed");
-
-        return updateFuture;
+            return updateFuture;
+        });
     }
 
     @Override
@@ -715,30 +702,31 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
         var configuration = this.plugin.getConfiguration();
         var storageManager = this.plugin.getStorageManager();
 
-        item.setStatus(ItemStatus.DELETED);
-        removeItem(StorageType.LISTED, item);
+        return queueClaimRewards(player, item).thenCompose(ignored -> {
+            item.setStatus(ItemStatus.DELETED);
+            removeItem(StorageType.LISTED, item);
 
-        this.updateListedItems(item, false, player);
-        clearPlayerCache(player, PlayerCacheKey.ITEMS_SELLING, PlayerCacheKey.ITEMS_EXPIRED); // Suppression du cache du joueur
+            this.updateListedItems(item, false, player);
+            clearPlayerCache(player, PlayerCacheKey.ITEMS_LISTED, PlayerCacheKey.ITEMS_SELLING, PlayerCacheKey.ITEMS_SEARCH);
 
-        var updateFuture = storageManager.updateItem(item, StorageType.DELETED);
-        giveItem(player, item);
+            var updateFuture = storageManager.updateItem(item, StorageType.DELETED);
 
-        message(this.plugin, player, Message.ITEM_REMOVE_SELLING, "%items%", item.getItemDisplay());
+            message(this.plugin, player, Message.ITEM_REMOVE_SELLING, "%items%", item.getItemDisplay());
 
-        if (configuration.getActions().listed().openInventory()) {
-            this.updateInventory(player);
-        } else {
-            this.plugin.getScheduler().runAtEntity(player, w -> {
-                if (player.isOnline()) player.closeInventory();
-            });
-        }
+            if (configuration.getActions().listed().openInventory()) {
+                this.updateInventory(player);
+            } else {
+                this.plugin.getScheduler().runAtEntity(player, w -> {
+                    if (player.isOnline()) player.closeInventory();
+                });
+            }
 
-        callEvent(new AuctionRemoveListedItemEvent(item, player));
+            callEvent(new AuctionRemoveListedItemEvent(item, player));
 
-        logItemAction(LogType.REMOVE_SELLING, item, player, null, "removed_selling_item");
+            logItemAction(LogType.REMOVE_SELLING, item, player, null, "removed_selling_item");
 
-        return updateFuture;
+            return updateFuture;
+        });
     }
 
     @Override
@@ -1286,31 +1274,42 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
     public void removeAllSellingItems(Player player) {
         var configuration = this.plugin.getConfiguration();
         var storageManager = this.plugin.getStorageManager();
-        var freeSpace = configuration.getActions().selling().freeSpace();
         var clusterBridge = this.plugin.getAuctionClusterBridge();
 
-        var items = new ArrayList<>(getPlayerSellingItems(player));
+        var items = getPlayerSellingItems(player).stream()
+                .filter(item -> item.getStatus() == ItemStatus.AVAILABLE)
+                .toList();
         if (items.isEmpty()) return;
 
+        var rewardStacks = claimRewardStacks(items);
+        hmcRewardsBridge.queueItemRewards(player, rewardStacks).whenComplete((ignored, throwable) -> {
+            this.plugin.getScheduler().runAtEntity(player, task -> {
+                if (throwable != null) {
+                    message(this.plugin, player, Message.ITEM_REWARDS_QUEUE_FAILED);
+                    return;
+                }
+
+                removeAllSellingItemsNow(player, items, storageManager, configuration, clusterBridge);
+            });
+        });
+    }
+
+    private void removeAllSellingItemsNow(Player player, List<Item> items, fr.maxlego08.zauctionhouse.api.storage.StorageManager storageManager, fr.maxlego08.zauctionhouse.api.configuration.Configuration configuration, fr.maxlego08.zauctionhouse.api.cluster.AuctionClusterBridge clusterBridge) {
         int given = 0;
         for (Item item : items) {
-            if (item.getStatus() != ItemStatus.AVAILABLE) continue;
-            if (freeSpace && !item.canReceiveItem(player)) break;
-
             item.setStatus(ItemStatus.DELETED);
             removeItem(StorageType.LISTED, item);
             updateListedItems(item, false, player);
             storageManager.updateItem(item, StorageType.DELETED);
-            giveItem(player, item);
-            clusterBridge.removeItem(item, StorageType.LISTED);
+            clusterBridge.removeItem(item, StorageType.LISTED, StorageType.DELETED);
             callEvent(new AuctionRemoveListedItemEvent(item, player));
             logItemAction(LogType.REMOVE_SELLING, item, player, null, "removed_selling_item_bulk");
             given++;
         }
 
         if (given > 0) {
-            clearPlayerCache(player, PlayerCacheKey.ITEMS_SELLING, PlayerCacheKey.ITEMS_EXPIRED);
-            message(this.plugin, player, Message.REMOVE_ALL_ITEMS, "%amount%", String.valueOf(given));
+            clearPlayerCache(player, PlayerCacheKey.ITEMS_LISTED, PlayerCacheKey.ITEMS_SELLING, PlayerCacheKey.ITEMS_SEARCH);
+            message(this.plugin, player, Message.REMOVE_ALL_ITEMS_QUEUED, "%amount%", String.valueOf(given));
         }
 
         updateInventory(player);

@@ -11,7 +11,6 @@ import fr.maxlego08.zauctionhouse.api.event.events.remove.AuctionPreRemovePurcha
 import fr.maxlego08.zauctionhouse.api.item.Item;
 import fr.maxlego08.zauctionhouse.api.item.ItemStatus;
 import fr.maxlego08.zauctionhouse.api.item.StorageType;
-import fr.maxlego08.zauctionhouse.api.messages.Message;
 import fr.maxlego08.zauctionhouse.api.services.AuctionRemoveService;
 import fr.maxlego08.zauctionhouse.api.services.result.RemoveFailReason;
 import fr.maxlego08.zauctionhouse.api.services.result.RemoveResult;
@@ -57,10 +56,7 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
             return CompletableFuture.completedFuture(RemoveResult.failure("Item not available", RemoveFailReason.INVALID_ITEM_STATUS));
         }
 
-        var listedConfig = this.plugin.getConfiguration().getActions().listed();
-        StorageType destination = (listedConfig.giveItem() && item.canReceiveItem(player)) ? StorageType.DELETED : StorageType.EXPIRED;
-
-        return executeRemoval(ItemStatus.IS_BEING_REMOVED, player, item, () -> manager.updateInventory(player), () -> manager.removeListedItem(player, item), StorageType.LISTED, destination);
+        return executeRemoval(ItemStatus.IS_BEING_REMOVED, player, item, () -> manager.updateInventory(player), () -> manager.removeListedItem(player, item), StorageType.LISTED, StorageType.DELETED, false);
     }
 
     @Override
@@ -73,12 +69,6 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
 
         var manager = this.plugin.getAuctionManager();
         var logger = this.plugin.getLogger();
-
-        var sellingConfig = this.plugin.getConfiguration().getActions().selling();
-        if (sellingConfig.freeSpace() && !item.canReceiveItem(player)) {
-            message(this.plugin, player, Message.NOT_ENOUGH_SPACE);
-            return CompletableFuture.completedFuture(RemoveResult.failure("Not enough space", RemoveFailReason.INSUFFICIENT_SPACE));
-        }
 
         if (item.isExpired()) {
             logger.info("Item expired (Remove Selling)");
@@ -94,7 +84,7 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
             return CompletableFuture.completedFuture(RemoveResult.failure("Item not available", RemoveFailReason.INVALID_ITEM_STATUS));
         }
 
-        return executeRemoval(ItemStatus.IS_BEING_REMOVED, player, item, () -> manager.updateInventory(player), () -> manager.removeSellingItem(player, item), StorageType.LISTED, StorageType.DELETED);
+        return executeRemoval(ItemStatus.IS_BEING_REMOVED, player, item, () -> manager.updateInventory(player), () -> manager.removeSellingItem(player, item), StorageType.LISTED, StorageType.DELETED, false);
     }
 
     @Override
